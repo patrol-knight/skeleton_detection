@@ -12,12 +12,14 @@ Coverage:
     1  the three supported input modes and the rgbd_topic default
     2  invalid values fail at start-up with a readable error
     3  derived settings: tracking_frame_rate fallback, cmc_method 'none'
-    4  every packaged rtmo_node config loads: each key is a declared parameter
+    4  output topic, debug frame and depth_keypoint_score_threshold defaults,
+       the deployment YAML value and an override
+    5  every packaged rtmo_node config loads: each key is a declared parameter
        of the right type (rclpy silently IGNORES an undeclared key, so a typo
        would otherwise disable a setting without any error), and each file
        selects its intended input_mode
-    5  the bringup launch file exposes only ``config`` and defaults to
-       config/skeleton_detection_node.yaml
+    6  the bringup launch file exposes ``config`` and ``models_dir`` and
+       defaults to config/skeleton_detection_node.yaml
 """
 
 import importlib.util
@@ -141,7 +143,26 @@ def test_cmc_method_none_maps_to_python_none(make_node, configured, effective):
 
 
 # ----------------------------------------------------------------------
-# 4 - packaged configs
+# 4 - outputs and depth gate
+# ----------------------------------------------------------------------
+def test_threshold_default_and_debug_defaults(make_node):
+    node = make_node()
+    assert node.depth_params.keypoint_score_threshold == pytest.approx(0.30)
+    assert node.publish_debug_frame is True
+    assert node.debug_output_topic == "/skeleton_detection/debug_frame"
+    assert node.output_topic == "/skeleton_detection/frame"
+
+
+def test_threshold_in_node_yaml_and_override(make_node):
+    params = load_rtmo_config("skeleton_detection_node.yaml")
+    assert params["depth_keypoint_score_threshold"] == pytest.approx(0.30)
+
+    node = make_node(depth_keypoint_score_threshold=0.55)
+    assert node.depth_params.keypoint_score_threshold == pytest.approx(0.55)
+
+
+# ----------------------------------------------------------------------
+# 5 - packaged configs
 # ----------------------------------------------------------------------
 @pytest.mark.parametrize(
     "filename,input_mode",
@@ -169,7 +190,7 @@ def test_default_config_is_the_ros_camera_deployment(make_node):
 
 
 # ----------------------------------------------------------------------
-# 5 - launch default
+# 6 - launch default
 # ----------------------------------------------------------------------
 def test_launch_file_exposes_config_and_models_dir():
     pytest.importorskip("launch")

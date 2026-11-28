@@ -18,15 +18,6 @@ services:
 
     working_dir: /ros2_ws
 
-    # Headless and unprivileged: in the default ros_camera deployment the
-    # camera (ZED + RGBD adapter, or realsense2_camera) is owned by the IoT
-    # stack and this container only subscribes to its RGBD topic, so it needs
-    # no device access and no display. GPU access comes from the `deploy`
-    # block below, not from privileged mode. Direct `input_mode: realsense`
-    # needs extra device access -- see docs/Skeleton_Detection_V2.0.md.
-
-    # Same DDS graph as the IoT containers: host network + host IPC, so Fast DDS
-    # (default transports) can use shared memory with them.
     network_mode: host
     ipc: host
 
@@ -38,9 +29,6 @@ services:
               count: all
               capabilities: [gpu]
 
-    # No source mount: the image runs its own built-in install of this
-    # package. Only the deployment config is mounted, so it can be edited or
-    # swapped without rebuilding the image.
     volumes:
       - ./config/skeleton_detection_node.yaml:/config/skeleton_detection_node.yaml:ro
 
