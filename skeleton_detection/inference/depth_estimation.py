@@ -5,18 +5,19 @@ Pure numpy: this module knows nothing about ROS, about pyrealsense2 or about
 takes a depth
 image, one person's COCO keypoints and bounding box, and the colour camera
 intrinsics as plain numbers, which makes it trivially testable on synthetic
-arrays (see ``test/test_person_depth.py`` and ``test/test_person_position.py``).
+arrays (see ``test/test_joint_xyz.py``, ``test/test_person_cluster_depth.py``,
+``test/test_person_depth.py`` and ``test/test_person_position.py``).
 
 Input contract
 --------------
 ``depth_image`` must be a ``(H, W)`` array in the **same pixel coordinate
 system as the keypoints**.  The keypoints come from RTMO, which runs on the
 COLOUR frame, so the depth image must be ALIGNED TO COLOUR before it gets
-here.  That alignment is done once, in
-:mod:`skeleton_detection.input.realsense_capture` (``rs.align(rs.stream.color)``
-in
-the capture loop) -- never here, and never by indexing a raw depth frame with
-colour coordinates.
+here: by the external driver in ``input_mode='ros_camera'``
+(:mod:`skeleton_detection.input.ros_camera_subscriber`), or by
+``rs.align(rs.stream.color)`` in
+:mod:`skeleton_detection.input.realsense_capture` -- never here, and never by
+indexing a raw depth frame with colour coordinates.
 
 For the same reason the intrinsics passed in must be the COLOUR stream's
 intrinsics (:class:`CameraIntrinsics`), not the native depth sensor's: after
@@ -49,29 +50,46 @@ distance.
 
 Algorithm
 ---------
-Person Z is a deliberately robust TWO-STAGE MEDIAN, not a mean::
+The node calls :func:`compute_person_joint_depths` once per person and frame.
+Joints below ``DepthParams.keypoint_score_threshold`` never read depth.
+:data:`DEPTH_SAMPLING_METHOD` (a code constant, not a ROS parameter) selects
+the per-joint Z::
 
-    3x3 depth neighbourhood around each visible keypoint
-            |  median of the valid values
-            v
-        joint Z
+    "median"          3x3 neighbourhood of the joint -> median of the valid
+                      values (compute_joint_depths)
 
-    all joint Z values of that person
-            |  median
-            v
-        person Z
+    "person_cluster"  (default)
+                      1. baseline snapshot: the "median" result above
+                      2. z_center = median of the valid baseline joint Z;
+                         fewer than MIN_REFERENCE_JOINTS -> the WHOLE person
+                         keeps the baseline (fallback)
+                      3. per gated joint: 1D depth clusters in the
+                         DEPTH_PATCH_SIZE patch, scored by pixel proximity to
+                         the joint and by agreement with z_center; the best
+                         eligible cluster's median is the joint Z, no
+                         eligible cluster -> that joint is NaN
+                         (select_person_cluster_z)
 
-The median is used at both stages because a depth image around a person is
-bimodal: a pixel is either on the person or on the background behind them.  A
-mean would blend the two and place the person somewhere in empty space; a
-median picks an actually-observed surface.
+The median is used because a depth image around a person is bimodal: a pixel
+is either on the person or on the background behind them.  A mean would blend
+the two and place the joint in empty space; a median picks an actually-observed
+surface.  The 3x3 median still flips to the background when background pixels
+outnumber body pixels (silhouette edges); "person_cluster" rejects clusters far
+from the person's reference depth and prefers the surface under the joint.
 
-The person is then placed laterally at the centre ``(u, v)`` of its bounding
-box (clipped to the image), and the pinhole model turns ``(u, v, Z)`` into a
-point in the colour camera OPTICAL frame (x right, y down, z forward)::
+Each joint's own ``(u, v)`` is deprojected at its Z.  The legacy person Z is
+the median of the per-joint Z values (:func:`person_position_from_joint_z`);
+the person is placed laterally at the centre ``(u, v)`` of its bounding box
+(clipped to the image).  The pinhole model turns ``(u, v, Z)`` into a point in
+the colour camera OPTICAL frame (x right, y down, z forward)::
 
     X = (u - cx) * Z / fx
     Y = (v - cy) * Z / fy
+
+:func:`compute_person_z` and :func:`compute_person_position` are the original
+two-stage 3x3-median implementation of the person position.  The node no
+longer calls them; they remain tested, and :func:`compute_person_position` is
+the reference in the legacy-position equivalence test.
 """
 
 import math

@@ -44,9 +44,15 @@ rtmo_node:
     device: cuda:0
     person_score_threshold: 0.3
 
-    # --- per-person 3D position (inference/depth_estimation.py) ---
-    # person Z [m] = median over the visible keypoints of the median of each
-    # keypoint's 3x3 aligned-depth neighbourhood (optical-axis Z).
+    # --- per-joint and per-person 3D position (inference/depth_estimation.py) ---
+    # Per-joint Z [m] (optical-axis Z) uses the code constant
+    # DEPTH_SAMPLING_METHOD, not a ROS parameter. Default "person_cluster":
+    # depth clusters in a 7x7 aligned-depth patch, scored by closeness to the
+    # joint pixel and to the person's reference depth (median of the joints'
+    # 3x3-median Z); fewer than 5 valid reference joints -> plain 3x3 median
+    # for that person. "median" = plain 3x3 median for every joint.
+    # SkeletonFrame3D joints = each joint's own (u, v) deprojected at its Z.
+    # person Z = median of the per-joint Z values.
     # PersonSkeleton.position = bbox centre (u, v) deprojected at person Z
     # with the colour intrinsics: X=(u-cx)Z/fx, Y=(v-cy)Z/fy, Z.
     # PersonSkeleton.depth = sqrt(X^2+Y^2+Z^2), the EUCLIDEAN distance (not Z).

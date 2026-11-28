@@ -1,15 +1,25 @@
 # Skeleton Detection
 
 ROS 2 Humble node (`iot_node`, node name `rtmo_node`) for real-time
-multi-person skeletons on an NVIDIA DGX Spark. It runs RTMO-M 2D pose,
-BoT-SORT + OSNet ReID tracking, and computes per-joint 3D positions from an
-aligned RGB-D stream.
+multi-person skeletons. It runs RTMO-M 2D pose, BoT-SORT + OSNet ReID
+tracking, and computes per-joint 3D positions from an aligned RGB-D stream.
+Images are provided for NVIDIA DGX Spark and, through the IoT stack, Jetson
+Orin Nano. Reported measurements are from a DGX Spark; Jetson performance is
+not evaluated in the results reported here.
 
 | Topic | Type | Role |
 |---|---|---|
 | `/skeleton_detection/frame` | `patrolknight_msgs/SkeletonFrame3D` | official: tracked persons, 17 joints × `[X, Y, Z, conf]` in the camera optical frame |
 | `/skeleton_detection/debug_frame` | `patrolknight_msgs/SkeletonFrame` | legacy V2.0 message (UV joints, bbox, person position) |
 | `/skeleton_detection/visualization_image` | `sensor_msgs/Image` | 2D overlay |
+
+## Demo
+
+[![Video: skeleton overlay on a person walking outdoors toward the camera, labelled with track ID, score, depth and XYZ](docs/assets/demo_preview.jpg)](https://www.youtube.com/watch?v=J7ZIMEoXGQA)
+
+[Outdoor skeleton detection demo](https://www.youtube.com/watch?v=J7ZIMEoXGQA)
+(YouTube): Outdoor demonstration showing skeleton overlays, person IDs, and
+estimated person positions.
 
 ## Pipeline
 
@@ -20,7 +30,7 @@ flowchart LR
     FLT["Person filter<br/>score >= 0.3"]
     TRK["BoT-SORT + OSNet ReID<br/>persistent person_id"]
     GATE["Joint gate<br/>c >= 0.30"]
-    DEP["3x3 depth median<br/>joint Z"]
+    DEP["Person-depth clustering<br/>7x7 patch, 3x3-median reference<br/>joint Z"]
     XYZ["Pinhole deprojection<br/>joint X, Y, Z"]
     OUT["SkeletonFrame3D<br/>/skeleton_detection/frame"]
     DBG["SkeletonFrame + overlay<br/>debug_frame, visualization_image"]
@@ -52,23 +62,39 @@ $$
   \end{aligned}
 $$
 
-  ReID features are extracted every second frame and smoothed per track as
-  $`f \leftarrow \mathrm{normalize}(0.9 f + 0.1 f_{\mathrm{new}})`$. A lost
-  track survives $`\lfloor 55/30 \cdot 90 \rfloor = 165`$ processed frames.
-  Only tracked persons ($`\texttt{person\_id} \ge 0`$) reach the official topic.
+  - ReID features are extracted every second frame, L2-normalized, and
+    smoothed per track as
+    $`f \leftarrow \mathrm{normalize}(0.9 f + 0.1 f_{\mathrm{new}})`$.
+  - A lost track is kept for $`\lfloor 55/30 \cdot 90 \rfloor = 165`$
+    processed frames.
+  - In the deployment config, a match with fewer than half its joints visible
+    ($`c_i \ge 0.30`$) is treated as occluded: it keeps the track alive but
+    does not update the Kalman state or the ReID feature.
+  - Only tracked persons ($`\texttt{person\_id} \ge 0`$) reach the official
+    topic.
 - **Joint gate.** Only joints with $`c_i \ge 0.30`$
   (`depth_keypoint_score_threshold`) read depth; the others get NaN XYZ but
   keep their confidence.
-- **Depth.** The 3×3 aligned-depth patch around the rounded joint pixel is
-  scaled to meters, invalid samples (0, NaN, ±inf) are removed, and the
-  median of the rest is the joint's Z:
-
-$$
-  Z_i = \mathrm{median}\left\lbrace z \in P_{3\times3}(u_i, v_i) \mid z > 0,\; z \text{ is finite} \right\rbrace
-$$
-
+- **Depth (`person_cluster`, default).**
+  1. **Reference.** Each gated joint gets a 3×3-median depth over valid samples
+     (finite, > 0). The median of these is the person's reference depth.
+  2. **Clustering.** The joint's 7×7 patch is grouped into depth clusters.
+     Each cluster is scored by its pixel proximity to the joint and its
+     agreement with the person's reference depth; the highest-scoring eligible
+     cluster gives the joint's Z.
+  3. **Invalid or fallback.**
+     - With no eligible cluster, the joint is NaN.
+     - With fewer than 5 valid reference joints, the whole person uses the
+       3×3 median.
+  - In the single-person evaluation recording, this removed most 3×3-median
+    jumps to the background at silhouette edges (mainly face joints).
+  - The full scoring equations, constants and evaluation are in the
+    [documentation](docs/skeleton_detection.md#33-joint-depth).
+  - The mode is the code constant `DEPTH_SAMPLING_METHOD`, not a ROS
+    parameter; `"median"` uses the 3×3 median for every joint.
 - **Deprojection.** The joint's own pixel is lifted into the camera optical
-  frame (X right, Y down, Z forward, meters) with the colour intrinsics:
+  frame (X right, Y down, Z forward, meters) with the colour intrinsics
+  (pinhole, no distortion correction; intended for rectified input):
 
 $$
   X_i = \frac{(u_i - c_x)\,Z_i}{f_x},
@@ -82,15 +108,19 @@ $$
 ## Launch
 
 ```bash
-docker compose up
+docker compose up --build
 ```
 
-Start the camera separately through the IoT stack so it publishes /camera/camera/rgbd.
+- Plain `docker compose up` reuses an existing `skeleton_humble_dev` image
+  even if it was built from an older checkout. Only the YAML config is mounted,
+  so code and code defaults (e.g. the depth mode) change only after a rebuild.
+  The start-up line `Joint depth sampling: …` shows what the image runs.
+- Start the camera separately through the IoT stack so it publishes
+  `/camera/camera/rgbd`.
 
 ## Documentation
 
-- [Skeleton Detection V2.1](docs/Skeleton_Detection_V2.1.md): current
-  pipeline, message layout, build and launch details, troubleshooting,
-  validation
-- [Skeleton Detection V2.0](docs/Skeleton_Detection_V2.0.md): baseline
-  pipeline and operations reference
+- [Skeleton Detection](docs/skeleton_detection.md): current implementation:
+  interfaces, algorithms, configuration, deployment, validation, limitations
+- [docs/dev_log/](docs/dev_log/): historical development records (V2.0,
+  V2.1), not maintained

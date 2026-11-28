@@ -30,9 +30,9 @@ Legacy debug output, ``SkeletonFrame`` (:func:`build_skeleton_frame`):
 * ``position``: the person's 3D point in METERS in the colour camera OPTICAL
   frame (``header.frame_id``, default ``camera_color_optical_frame``): x toward
   image right, y toward image down, z forward along the optical axis. Computed
-  by :func:`skeleton_detection.inference.depth_estimation.compute_person_position`
-  and
-  attached to the detection by the node. All NaN when unavailable.
+  by :func:`skeleton_detection.inference.depth_estimation.person_position_from_joint_z`
+  from the per-joint Z of the active depth sampling method, and attached to
+  the detection by the node. All NaN when unavailable.
 * ``depth``: the EUCLIDEAN camera-to-person distance in METERS,
   ``sqrt(x^2 + y^2 + z^2)`` of ``position``. This is NOT the RealSense depth
   value -- that is ``position.z``. ``NaN`` when unavailable -- never ``0``.
